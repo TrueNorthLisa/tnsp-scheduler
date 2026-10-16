@@ -857,31 +857,72 @@ function FileAttachments({jobId,files,onFilesChanged}){
   const[uploading,setUploading]=useState(false);
   const U=(import.meta.env.VITE_SUPABASE_URL||"").replace(/\/rest\/v1\/?$/,"").replace(/\/+$/,"");
   const K=import.meta.env.VITE_SUPABASE_ANON_KEY;
-  const uploadFile=async(file)=>{
-    setUploading(true);
-    try{ const path=`jobs/${jobId}/${Date.now()}_${file.name}`;
-      const res=await fetch(`${U}/storage/v1/object/job-files/${path}`,{method:"POST",headers:{apikey:K,Authorization:`Bearer ${K}`,"Content-Type":file.type||"application/octet-stream"},body:file});
-      if(!res.ok)throw new Error("Upload failed");
-      onFilesChanged([...(files||[]),{name:file.name,path,size:file.size}]);
-    }catch(e){alert("Upload failed: "+e.message);} setUploading(false);
+  const[dragOver,setDragOver]=useState(false);
+  const[pasteFlash,setPasteFlash]=useState(false);
+  const filesRef=useRef(files||[]);
+  useEffect(()=>{filesRef.current=files||[];},[files]);
+  // Clipboard screenshots arrive named "image.png" -- give them a readable, unique name
+  const nameFor=(file,i)=>{
+    if(file.name&&file.name!=="image.png"&&file.name!=="image.jpeg")return file.name;
+    const d=new Date(),p=n=>String(n).padStart(2,"0");
+    const ext=(file.type.split("/")[1]||"png").replace("jpeg","jpg");
+    return `screenshot-${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${i?"-"+(i+1):""}.${ext}`;
   };
+  const uploadFiles=async(list)=>{
+    const arr=Array.from(list||[]).filter(Boolean);
+    if(!arr.length)return;
+    setUploading(true);
+    const added=[];
+    for(let i=0;i<arr.length;i++){
+      const file=arr[i],name=nameFor(file,arr.length>1?i:0);
+      try{ const path=`jobs/${jobId}/${Date.now()}_${name.replace(/[^\w.\-]+/g,"_")}`;
+        const res=await fetch(`${U}/storage/v1/object/job-files/${path}`,{method:"POST",headers:{apikey:K,Authorization:`Bearer ${K}`,"Content-Type":file.type||"application/octet-stream"},body:file});
+        if(!res.ok)throw new Error(`${res.status} ${await res.text().catch(()=>"")}`);
+        added.push({name,path,size:file.size,type:file.type||""});
+      }catch(e){alert(`Upload failed for ${name}: ${e.message}`);}
+    }
+    if(added.length){const next=[...filesRef.current,...added];filesRef.current=next;onFilesChanged(next);}
+    setUploading(false);
+  };
+  // Always call the latest uploadFiles so pasting never saves over unsaved edits with stale job data
+  const uploadRef=useRef(uploadFiles);
+  uploadRef.current=uploadFiles;
+  // Paste anywhere in the job card (Ctrl/Cmd+V). Text-only pastes are left alone.
+  useEffect(()=>{
+    const onPaste=e=>{
+      const items=Array.from(e.clipboardData?.items||[]).filter(it=>it.kind==="file");
+      if(!items.length)return;
+      e.preventDefault();
+      setPasteFlash(true);setTimeout(()=>setPasteFlash(false),600);
+      uploadRef.current(items.map(it=>it.getAsFile()));
+    };
+    document.addEventListener("paste",onPaste);
+    return()=>document.removeEventListener("paste",onPaste);
+  },[jobId]);
   const deleteFile=async(path,idx)=>{
     if(!confirm("Remove this file?"))return;
     try{await fetch(`${U}/storage/v1/object/job-files/${path}`,{method:"DELETE",headers:{apikey:K,Authorization:`Bearer ${K}`}});}catch(e){}
-    onFilesChanged((files||[]).filter((_,i)=>i!==idx));
+    const next=filesRef.current.filter((_,i)=>i!==idx);filesRef.current=next;onFilesChanged(next);
   };
   const getUrl=(path)=>`${U}/storage/v1/object/public/job-files/${path}`;
+  const isImg=f=>(f.type||"").startsWith("image/")||/\.(png|jpe?g|gif|webp)$/i.test(f.name||"");
   return <div>
     <div style={{fontSize:10,letterSpacing:"2px",color:C.red,textTransform:"uppercase",marginBottom:10,fontWeight:700}}>Attachments</div>
-    {(files||[]).map((f,i)=><div key={i} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",background:"#faf8f4",border:`1px solid ${C.border}`,borderRadius:4,marginBottom:6}}>
-      <span style={{fontSize:11,color:"#7eb8f7"}}>[file]</span>
+    {(files||[]).map((f,i)=><div key={f.path||i} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 10px",background:"#faf8f4",border:`1px solid ${C.border}`,borderRadius:4,marginBottom:6}}>
+      {isImg(f)
+        ?<a href={getUrl(f.path)} target="_blank" rel="noopener noreferrer" style={{flexShrink:0}}><img src={getUrl(f.path)} alt="" style={{width:44,height:44,objectFit:"cover",borderRadius:3,border:`1px solid ${C.border}`,display:"block"}}/></a>
+        :<span style={{fontSize:11,color:"#7eb8f7"}}>[file]</span>}
       <a href={getUrl(f.path)} target="_blank" rel="noopener noreferrer" style={{flex:1,fontSize:12,color:C.text,textDecoration:"none",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</a>
       <span style={{fontSize:10,color:C.muted,flexShrink:0}}>{f.size?Math.round(f.size/1024)+"KB":""}</span>
       <button onClick={()=>deleteFile(f.path,i)} style={{background:"none",border:"none",color:C.red,cursor:"pointer",fontSize:13,padding:"0 2px",flexShrink:0}}>x</button>
     </div>)}
-    <label style={{display:"flex",alignItems:"center",gap:8,padding:"10px",border:`2px dashed ${C.border}`,borderRadius:4,cursor:"pointer",background:uploading?"#f5f2eb":"transparent"}}>
-      <input type="file" multiple style={{display:"none"}} onChange={e=>Array.from(e.target.files).forEach(uploadFile)}/>
-      <span style={{fontSize:12,color:C.muted,letterSpacing:"1px"}}>{uploading?"Uploading...":"+ Attach files (drag & drop or click)"}</span>
+    <label
+      onDragOver={e=>{e.preventDefault();setDragOver(true);}}
+      onDragLeave={()=>setDragOver(false)}
+      onDrop={e=>{e.preventDefault();setDragOver(false);uploadFiles(e.dataTransfer.files);}}
+      style={{display:"flex",alignItems:"center",gap:8,padding:"10px",border:`2px dashed ${dragOver||pasteFlash?C.red:C.border}`,borderRadius:4,cursor:"pointer",background:uploading||dragOver||pasteFlash?"#f5f2eb":"transparent",transition:"background .2s, border-color .2s"}}>
+      <input type="file" multiple style={{display:"none"}} onChange={e=>{uploadFiles(e.target.files);e.target.value="";}}/>
+      <span style={{fontSize:12,color:C.muted,letterSpacing:"1px"}}>{uploading?"Uploading...":"+ Attach files: paste a screenshot (Ctrl/Cmd+V), drag & drop, or click"}</span>
     </label>
   </div>;
 }
