@@ -15,6 +15,9 @@ const STAGE_LABELS = {
   pre_production: "Pre-production", in_production: "In production", boxing: "Boxing",
   ready_to_ship: "Ready to ship", shipping: "Shipped / picked up",
 };
+// Order the lists by status: what's on the floor first, then what's coming, then finished work.
+const STATUS_ORDER = ["in_production", "pre_production", "ready_for_lupe", "in_progress", "new_sale", "boxing", "ready_to_ship"];
+const stageRank = (s) => { const i = STATUS_ORDER.indexOf(s); return i === -1 ? STATUS_ORDER.length : i; };
 const STAGE_COLORS = {
   new_sale: "#7eb8f7", in_progress: "#e8c547", ready_for_lupe: "#4caf7d", pre_production: "#ff9f43",
   in_production: "#c8392b", boxing: "#a29bfe", ready_to_ship: "#00cec9", shipping: "#2a7a4b",
@@ -106,11 +109,15 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
   const open = jobs.filter((j) => j.stage && !["archived", "shipping"].includes(j.stage));
   const all = open.map((j) => analyse(j, today));
   // Sort by decoration (run) date, rush first on the same day
-  const byRun = (a, b) => (a.runDate || "9999").localeCompare(b.runDate || "9999") || (a.job.isRush === b.job.isRush ? 0 : a.job.isRush ? -1 : 1);
+  const byStatus = (a, b) =>
+    stageRank(a.job.stage) - stageRank(b.job.stage) ||
+    (a.job.decorationDate || "9999").localeCompare(b.job.decorationDate || "9999") ||
+    (a.runDate || "9999").localeCompare(b.runDate || "9999") ||
+    (a.job.isRush === b.job.isRush ? 0 : a.job.isRush ? -1 : 1);
   // Main view = jobs decorating in the next 10 working days. Everything else goes to its own bucket.
-  const rows = all.filter((r) => r.runDate && r.runDate >= today && r.runDate <= windowEnd).sort(byRun);
-  const pastDeco = all.filter((r) => r.runDate && r.runDate < today).sort(byRun);
-  const later = all.filter((r) => !r.runDate || r.runDate > windowEnd).sort(byRun);
+  const rows = all.filter((r) => r.runDate && r.runDate >= today && r.runDate <= windowEnd).sort(byStatus);
+  const pastDeco = all.filter((r) => r.runDate && r.runDate < today).sort(byStatus);
+  const later = all.filter((r) => !r.runDate || r.runDate > windowEnd).sort(byStatus);
 
   // ---- summary numbers ----
   const art = rows.filter((r) => r.artNeeded);
@@ -185,19 +192,27 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
       {shown.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.muted, fontSize: 12 }}>No jobs here.</div>}
 
       {narrow ? (
-        shown.map((r) => <JobCardM key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />)
+        shown.map((r, i) => (
+          <React.Fragment key={r.job.id}>
+            {(i === 0 || shown[i - 1].job.stage !== r.job.stage) && <GroupHead stage={r.job.stage} count={shown.filter((x) => x.job.stage === r.job.stage).length} />}
+            <JobCardM r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />
+          </React.Fragment>))
       ) : shown.length > 0 && (
         <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr style={{ background: "#f5f2eb" }}>
               {["Runs / Due", "Job", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
             </tr></thead>
-            <tbody>{shown.map((r) => <Row key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />)}</tbody>
+            <tbody>{shown.map((r, i) => (
+              <React.Fragment key={r.job.id}>
+                {(i === 0 || shown[i - 1].job.stage !== r.job.stage) && <GroupHead stage={r.job.stage} count={shown.filter((x) => x.job.stage === r.job.stage).length} table />}
+                <Row r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />
+              </React.Fragment>))}</tbody>
           </table>
         </div>
       )}
       <div style={{ fontSize: 10, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
-        Lists are based on each job's production-calendar (decoration) date; jobs not on the calendar use 2 days before due.
+        Lists are grouped by status, then sorted by decoration date (production calendar; jobs not on the calendar use 2 days before due and sort after calendar dates).
         "Past deco date" holds open jobs whose run date has passed - archive the ones that are done, or reschedule them on the calendar.
         Tiles count only the next {WINDOW_DAYS} working days.<br />
         Art is needed by the working day before the job's production-calendar date (or 2 days before due if it isn't on the calendar).
@@ -227,6 +242,14 @@ function DueCell({ r }) {
       <div style={{ fontSize: 10, color: tone }}>{r.overdue ? `${-r.daysLeft}d overdue` : r.daysLeft === 0 ? "today" : `${r.daysLeft}d left`}</div>
     </div>
   );
+}
+
+function GroupHead({ stage, count, table }) {
+  const c = STAGE_COLORS[stage] || "#555";
+  const inner = <span style={{ ...lbl, color: c, fontWeight: 700 }}>{STAGE_LABELS[stage] || stage} · {count}</span>;
+  return table
+    ? <tr><td colSpan={7} style={{ padding: "10px 10px 6px", background: "#faf8f4", borderBottom: `2px solid ${c}` }}>{inner}</td></tr>
+    : <div style={{ margin: "12px 0 6px", paddingBottom: 4, borderBottom: `2px solid ${c}` }}>{inner}</div>;
 }
 
 function RunCell({ r }) {
