@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import Management from "./Management.jsx";
 
 const SB_URL = (import.meta.env.VITE_SUPABASE_URL||"").replace(/\/rest\/v1\/?$/,"").replace(/\/+$/,"");
 const SB_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -220,7 +221,13 @@ function printSummary(jobs) {
 export default function App() {
   const [jobs,setJobs]=useState([]);
   const [loading,setLoading]=useState(true);
-  const [view,setView]=useState("lisa");
+  // /manage opens straight into the Management view (bookmark it for Andrew)
+  const [view,setViewRaw]=useState(()=>(typeof window!=="undefined"&&window.location.pathname.startsWith("/manage"))?"manage":"lisa");
+  const [narrow,setNarrow]=useState(()=>typeof window!=="undefined"&&window.innerWidth<760);
+  useEffect(()=>{const f=()=>setNarrow(window.innerWidth<760);window.addEventListener("resize",f);return()=>window.removeEventListener("resize",f);},[]);
+  const [showAllNav,setShowAllNav]=useState(false);
+  const compactNav=view==="manage"&&narrow&&!showAllNav;
+  const setView=(v)=>{ setViewRaw(v); try{ const p=v==="manage"?"/manage":"/"; if(window.location.pathname!==p) window.history.replaceState(null,"",p); }catch(e){} };
   const [selJob,setSelJob]=useState(null);
   const [showNew,setShowNew]=useState(false);
   const [toast,setToast]=useState("");
@@ -316,7 +323,18 @@ export default function App() {
         <div style={{display:"flex",alignItems:"center",gap:10}}>
           <div style={{...S.logo,fontSize:18}}>TRUE <span style={{color:C.red}}>NORTH</span></div>
         </div>
-        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+        {compactNav&&(
+          <div style={{display:"flex",gap:6,alignItems:"center"}}>
+            <button style={{...S.btn("o"),padding:"8px 12px",color:"#ccc",borderColor:"#555"}} onClick={()=>loadJobs()}>Refresh</button>
+            <button style={{...S.btn("o"),padding:"8px 12px",color:"#ccc",borderColor:"#555"}} onClick={()=>setShowAllNav(true)}>Menu</button>
+          </div>
+        )}
+        <div style={{display:compactNav?"none":"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+          <button
+            style={{padding:"6px 14px",fontSize:10,fontFamily:"'DM Mono',monospace",fontWeight:700,letterSpacing:"1px",textTransform:"uppercase",cursor:"pointer",borderRadius:3,border:`2px solid ${view==="manage"?C.red:"#555"}`,background:view==="manage"?C.red:"transparent",color:view==="manage"?"#fff":"#888"}}
+            onClick={()=>{setView("manage");setSelJob(null);setActiveStage(null);}}>
+            Manage
+          </button>
           {[["lisa","Lisa"],["lupe","Lupe"],["harrison","Harrison"]].map(([v,label])=>(
             <button key={v}
               style={{padding:"6px 14px",fontSize:10,fontFamily:"'DM Mono',monospace",fontWeight:700,letterSpacing:"1px",textTransform:"uppercase",cursor:"pointer",borderRadius:3,border:`2px solid ${view===v?"#fff":"#555"}`,background:view===v?"#fff":"transparent",color:view===v?C.red:"#888",transition:"all .15s"}}
@@ -345,7 +363,7 @@ export default function App() {
       </div>
 
       <div style={{overflowX:"auto",display:"flex",gap:0,borderBottom:`1px solid ${C.border}`,background:"#eee9e0",WebkitOverflowScrolling:"touch"}}>
-        {view!=="archive"&&view!=="calendar"&&(view==="harrison"?LUPE_STAGES:stageGroups).map(sg=>{
+        {view!=="archive"&&view!=="calendar"&&view!=="manage"&&(view==="harrison"?LUPE_STAGES:stageGroups).map(sg=>{
           const count = view==="harrison"
             ? harrisonJobs.filter(j=>j.stage===sg.key).length
             : sg.jobs?.length||0;
@@ -464,7 +482,18 @@ export default function App() {
         </div>
       )}
 
-      {!loading&&view!=="archive"&&view!=="calendar"&&view!=="harrison"&&(
+      {!loading&&view==="manage"&&(
+        <>
+          <Management jobs={jobs} onOpenJob={job=>setSelJob(job)} onSaveJob={saveJob}/>
+          {selJob&&(
+            <div style={{position:"fixed",top:0,right:0,bottom:0,left:0,background:"#faf8f4",overflowY:"auto",zIndex:200,boxShadow:"-4px 0 24px rgba(0,0,0,.1)"}}>
+              <JobDetail mgmtFirst job={selJob} onSave={saveJob} onDelete={()=>deleteJob(selJob.id)} onArchive={()=>archiveJob(selJob)} onClose={()=>setSelJob(null)} printRuns={printRuns} onPrintRunCreated={pr=>setPrintRuns(prev=>[...prev,pr])}/>
+            </div>
+          )}
+        </>
+      )}
+
+      {!loading&&view!=="archive"&&view!=="calendar"&&view!=="harrison"&&view!=="manage"&&(
         <div style={{display:"flex",height:"calc(100vh - 100px)"}}>
           <div style={{flex:1,overflowX:"auto",overflowY:"hidden",display:"flex",gap:0}}>
             {stageGroups.filter(sg=>!activeStage||sg.key===activeStage).map(sg=>(
@@ -955,7 +984,7 @@ function PrintRunSelector({value,valueName,printRuns,onChange,onPrintRunCreated}
   </div>;
 }
 
-function JobDetail({job,onSave,onDelete,onArchive,onClose,printRuns=[],onPrintRunCreated}){
+function JobDetail({job,onSave,onDelete,onArchive,onClose,printRuns=[],onPrintRunCreated,mgmtFirst}){
   const[f,setF]=useState({...job});
   const[dirty,setDirty]=useState(false);
   useEffect(()=>{setF({...job});setDirty(false);},[job.id]);
@@ -968,12 +997,32 @@ function JobDetail({job,onSave,onDelete,onArchive,onClose,printRuns=[],onPrintRu
   const lupeAllDone=LUPE_CHECKLIST.every(c=>f.lupeChecklist[c.key]);
   const advanceStage=(to)=>{const u={...f,stage:to};setF(u);setDirty(false);onSave(u);};
   const si=stageInfo(f.stage);
+  const andrewSection=<>
+      <div style={{fontSize:10,letterSpacing:"2px",color:C.red,textTransform:"uppercase",marginBottom:12,fontWeight:700}}>Andrew / Management View</div>
+      {(()=>{
+        const lc=f.lisaChecklist||{};
+        const setMgmt=(patch)=>{const u={...f,lisaChecklist:{...lc,...patch}};setF(u);setDirty(false);onSave(u);};
+        const opt=(active,label,color,onClick)=><button onClick={onClick} style={{padding:"6px 12px",fontSize:10,fontFamily:"'DM Mono',monospace",fontWeight:700,letterSpacing:"1px",textTransform:"uppercase",cursor:"pointer",borderRadius:3,border:`1px solid ${color}`,background:active?color:"transparent",color:active?"#fff":color}}>{label}</button>;
+        return <div style={{marginBottom:6}}>
+          <label style={S.lbl}>Needs Andrew on the floor?</label>
+          <div style={{display:"flex",gap:6,marginBottom:12}}>
+            {opt(lc.needs_andrew===true,"Yes, needs Andrew",C.red,()=>setMgmt({needs_andrew:true}))}
+            {opt(lc.needs_andrew===false,"No, Fionn can run it",C.green,()=>setMgmt({needs_andrew:false}))}
+          </div>
+          <div style={S.g2}>
+            <div><label style={S.lbl}>Art prep by</label><select style={S.sel} value={lc.art_owner||"Andrew"} onChange={e=>setMgmt({art_owner:e.target.value})}><option>Andrew</option><option>Lisa</option></select></div>
+            <div><label style={S.lbl}>Art / separations</label>{opt(!!lc.art_ready,lc.art_ready?"ok Art ready":"Mark art ready",C.green,()=>setMgmt({art_ready:!lc.art_ready}))}</div>
+          </div>
+        </div>;
+      })()}
+  </>;
   return <div>
     <div style={{padding:"12px 16px",borderBottom:`1px solid ${C.border}`,display:"flex",alignItems:"center",justifyContent:"space-between",background:"#0d0d0d",position:"sticky",top:0,zIndex:10}}>
       <div><div style={{fontSize:11,color:C.gold,letterSpacing:1}}>#{f.jobNum}</div><div style={{fontSize:15,fontWeight:700,color:"#f5f2eb"}}>{f.customer}</div></div>
-      <div style={{display:"flex",gap:6,alignItems:"center"}}><span style={S.tag(si.color)}>{si.label}</span><button style={{...S.btn("o"),padding:"4px 10px"}} onClick={onClose}>x</button></div>
+      <div style={{display:"flex",gap:6,alignItems:"center"}}><span style={S.tag(si.color)}>{si.label}</span><button style={{...S.btn("o"),padding:"8px 12px",color:"#f5f2eb",borderColor:"#777"}} onClick={onClose}>Close</button></div>
     </div>
     <div style={{padding:"16px"}}>
+      {mgmtFirst&&<div style={{background:"#fff",border:`1px solid ${C.border}`,borderRadius:4,padding:12,marginBottom:16}}>{andrewSection}</div>}
       <div style={{marginBottom:16}}>
         <label style={S.lbl}>Stage</label>
         <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
@@ -1017,6 +1066,7 @@ function JobDetail({job,onSave,onDelete,onArchive,onClose,printRuns=[],onPrintRu
       <div style={S.divider}/>
       <FileAttachments jobId={job.id} files={f.files||[]} onFilesChanged={handleFilesChanged}/>
       <div style={S.divider}/>
+      {!mgmtFirst&&<>{andrewSection}<div style={S.divider}/></>}
       <div style={{fontSize:10,letterSpacing:"2px",color:C.red,textTransform:"uppercase",marginBottom:12,fontWeight:700}}>Lisa's Checklist</div>
       {LISA_CHECKLIST.map(item=>{const done=f.lisaChecklist[item.key];return<div key={item.key} onClick={()=>toggleLisa(item.key)} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 12px",marginBottom:6,background:done?"#edf7f1":"#faf8f4",border:`1px solid ${done?C.green+"66":"#ddd"}`,borderRadius:4,cursor:"pointer",userSelect:"none"}}><div style={S.check(done)}>{done&&<span style={{color:"#fff",fontSize:12,lineHeight:1}}>ok</span>}</div><span style={{fontSize:13,color:done?C.green:C.text}}>{item.label}</span></div>;})}
       {lisaAllDone&&LISA_STAGES.some(s=>s.key===f.stage)&&<button style={{...S.btn("g"),width:"100%",padding:"12px",marginTop:12,fontSize:12,letterSpacing:2}} onClick={()=>advanceStage("ready_for_lupe")}>ok All Done -- Send to Lupe -></button>}
