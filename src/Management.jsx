@@ -345,7 +345,7 @@ function Row({ r, onOpen, setFlag, onArchive }) {
       <td style={td}><RunCell r={r} /></td>
       <td style={{ ...td, cursor: "pointer", minWidth: 180 }} onClick={onOpen}>
         <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
-        <div style={{ fontWeight: 700 }}>{j.company || j.customer}</div>
+        <div style={{ fontWeight: 700 }}>{j.customer || j.company}</div>
         <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""}</div>
       </td>
       <td style={td}><DecoTag type={j.decorationType} /></td>
@@ -367,7 +367,7 @@ function JobCardM({ r, onOpen, setFlag, onArchive }) {
       <div onClick={onOpen} style={{ display: "flex", justifyContent: "space-between", gap: 8, cursor: "pointer" }}>
         <div>
           <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{j.company || j.customer}</div>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{j.customer || j.company}</div>
           <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""}</div>
           <div style={{ marginTop: 4 }}><DecoTag type={j.decorationType} big /></div>
         </div>
