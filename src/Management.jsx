@@ -33,6 +33,10 @@ const fmt = (s) => (s ? parse(s).toLocaleDateString("en-CA", { month: "short", d
 const fmtDay = (s) => (s ? parse(s).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" }) : "--");
 // previous working day (Mon-Fri) before a date
 const prevWorkday = (s) => { let d = addDays(s, -1); while ([0, 6].includes(parse(d).getDay())) d = addDays(d, -1); return d; };
+const isWeekend = (s) => [0, 6].includes(parse(s).getDay());
+// last day of an N-working-day window starting today (today counts if it's a weekday)
+const workdayWindowEnd = (s, n) => { let d = s, left = isWeekend(s) ? n : n - 1; while (left > 0) { d = addDays(d, 1); if (!isWeekend(d)) left--; } return d; };
+const WINDOW_DAYS = 10;
 
 const isScreen = (j) => /screen|mixed/i.test(j.decorationType || "");
 
@@ -97,12 +101,16 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
   const [filter, setFilter] = useState("all");
   const today = ymd(new Date());
   const weekEnd = addDays(today, 6);
+  const windowEnd = workdayWindowEnd(today, WINDOW_DAYS);
 
   const open = jobs.filter((j) => j.stage && !["archived", "shipping"].includes(j.stage));
-  const rows = open.map((j) => analyse(j, today)).sort((a, b) => {
-    if (a.job.isRush !== b.job.isRush) return a.job.isRush ? -1 : 1;
-    return (a.job.dueDate || "9999").localeCompare(b.job.dueDate || "9999");
-  });
+  const all = open.map((j) => analyse(j, today));
+  // Sort by decoration (run) date, rush first on the same day
+  const byRun = (a, b) => (a.runDate || "9999").localeCompare(b.runDate || "9999") || (a.job.isRush === b.job.isRush ? 0 : a.job.isRush ? -1 : 1);
+  // Main view = jobs decorating in the next 10 working days. Everything else goes to its own bucket.
+  const rows = all.filter((r) => r.runDate && r.runDate >= today && r.runDate <= windowEnd).sort(byRun);
+  const pastDeco = all.filter((r) => r.runDate && r.runDate < today).sort(byRun);
+  const later = all.filter((r) => !r.runDate || r.runDate > windowEnd).sort(byRun);
 
   // ---- summary numbers ----
   const art = rows.filter((r) => r.artNeeded);
@@ -126,13 +134,20 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
     andrew: ["Needs Andrew", rows.filter((r) => r.needsAndrew === "yes")],
     blanks: ["Blank issues", blanksIssues],
     week: ["Due this week", [...overdue, ...dueWeek]],
+    past: ["Past deco date - clean up", pastDeco],
+    later: ["Later / not scheduled", later],
   };
   const shown = filters[filter][1];
 
   const setFlag = (job, patch) => onSaveJob({ ...job, lisaChecklist: { ...(job.lisaChecklist || {}), ...patch } });
+  const archive = (job) => onSaveJob({ ...job, stage: "archived" });
 
   return (
     <div style={{ padding: narrow ? 10 : 18 }}>
+      <div style={{ ...lbl, marginBottom: 8 }}>
+        Showing jobs decorating {fmtDay(today)} - {fmtDay(windowEnd)} (next {WINDOW_DAYS} working days)
+        {pastDeco.length > 0 && <> · <button onClick={() => setFilter("past")} style={{ ...linkBtn, color: C.red, fontWeight: 700 }}>{pastDeco.length} past their deco date need cleaning up</button></>}
+      </div>
       {/* Summary strip */}
       <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr 1fr" : "repeat(5, 1fr)", gap: narrow ? 8 : 10, marginBottom: narrow ? 12 : 16 }}>
         <Tile narrow={narrow} label="Art to prep" value={art.length} tone={artLate ? C.red : art.length ? C.orange : C.green}
@@ -162,26 +177,29 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
       {/* Filters */}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
         {Object.entries(filters).map(([k, [l, list]]) => (
-          <button key={k} onClick={() => setFilter(k)} style={{ padding: narrow ? "9px 12px" : "6px 12px", fontFamily: mono, fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", fontWeight: 700, borderRadius: 3, cursor: "pointer", border: `2px solid ${filter === k ? C.text : "#ccc"}`, background: filter === k ? C.text : "transparent", color: filter === k ? "#fff" : C.sub }}>
-            {l} ({list.length})
+          <button key={k} onClick={() => setFilter(k)} style={{ marginLeft: k === "past" ? (narrow ? 0 : 12) : 0, padding: narrow ? "9px 12px" : "6px 12px", fontFamily: mono, fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", fontWeight: 700, borderRadius: 3, cursor: "pointer", border: `2px solid ${filter === k ? C.text : "#ccc"}`, background: filter === k ? C.text : "transparent", color: filter === k ? "#fff" : C.sub }}>
+            {k === "all" ? "Next 10 days" : l} ({list.length})
           </button>))}
       </div>
 
       {shown.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.muted, fontSize: 12 }}>No jobs here.</div>}
 
       {narrow ? (
-        shown.map((r) => <JobCardM key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} />)
+        shown.map((r) => <JobCardM key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />)
       ) : shown.length > 0 && (
         <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr style={{ background: "#f5f2eb" }}>
-              {["Due", "Job", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
+              {["Runs / Due", "Job", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
             </tr></thead>
-            <tbody>{shown.map((r) => <Row key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} />)}</tbody>
+            <tbody>{shown.map((r) => <Row key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} onArchive={filter === "past" ? () => archive(r.job) : null} />)}</tbody>
           </table>
         </div>
       )}
       <div style={{ fontSize: 10, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
+        Lists are based on each job's production-calendar (decoration) date; jobs not on the calendar use 2 days before due.
+        "Past deco date" holds open jobs whose run date has passed - archive the ones that are done, or reschedule them on the calendar.
+        Tiles count only the next {WINDOW_DAYS} working days.<br />
         Art is needed by the working day before the job's production-calendar date (or 2 days before due if it isn't on the calendar).
         A job leaves "Art to prep" when it's marked art-ready or Lupe ticks "Screens burned". Screen counts come from each job's "# Screens".
       </div>
@@ -210,6 +228,22 @@ function DueCell({ r }) {
     </div>
   );
 }
+
+function RunCell({ r }) {
+  const j = r.job;
+  const past = r.runDate && r.runDate < ymd(new Date());
+  return (
+    <div style={{ whiteSpace: "nowrap" }}>
+      <div style={{ fontWeight: 700, color: past ? C.red : C.text }}>{r.runDate ? fmtDay(r.runDate) : "Not scheduled"}</div>
+      {!j.decorationDate && r.runDate && <div style={{ fontSize: 9, color: C.muted }}>not on calendar</div>}
+      <div style={{ fontSize: 10, color: r.overdue ? C.red : C.sub, marginTop: 2 }}>
+        due {fmt(j.dueDate)}{r.overdue ? ` · ${-r.daysLeft}d over` : ""}</div>
+    </div>
+  );
+}
+
+const archiveBtn = (onArchive, big) => onArchive && (
+  <button onClick={(e) => { e.stopPropagation(); onArchive(); }} style={{ marginTop: 6, padding: big ? "9px 14px" : "2px 8px", fontFamily: mono, fontSize: big ? 12 : 10, fontWeight: 700, cursor: "pointer", borderRadius: 2, border: `1px solid ${C.sub}`, background: "transparent", color: C.sub }}>Archive</button>);
 
 function ArtCell({ r, setFlag, big }) {
   const tap = big ? { padding: "9px 14px", fontSize: 12, border: `1px solid ${C.green}`, borderRadius: 3, textDecoration: "none" } : {};
@@ -250,20 +284,20 @@ function AndrewCell({ r, setFlag, big }) {
 const blanksColor = (r) => ({ ok: C.green, coming: C.sub, late: C.red, no_eta: C.orange, not_ordered: C.red }[r.blanks]);
 const linkBtn = { background: "none", border: "none", padding: 0, fontFamily: mono, fontSize: 10, color: C.sub, cursor: "pointer", textDecoration: "underline" };
 
-function Row({ r, onOpen, setFlag }) {
+function Row({ r, onOpen, setFlag, onArchive }) {
   const j = r.job;
   const td = { padding: "9px 10px", borderBottom: "1px solid #f0ede8", verticalAlign: "top" };
   const sc = STAGE_COLORS[j.stage] || "#555";
   return (
     <tr style={{ background: j.isRush ? "#fef6f5" : "#fff" }}>
-      <td style={td}><DueCell r={r} /></td>
+      <td style={td}><RunCell r={r} /></td>
       <td style={{ ...td, cursor: "pointer", minWidth: 180 }} onClick={onOpen}>
         <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
         <div style={{ fontWeight: 700 }}>{j.company || j.customer}</div>
         <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""} · {j.decorationType || "?"}</div>
       </td>
       <td style={td}><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>
-        {j.decorationDate && <div style={{ fontSize: 10, color: C.sub, marginTop: 4 }}>Runs {fmtDay(j.decorationDate)}</div>}</td>
+        {archiveBtn(onArchive)}</td>
       <td style={{ ...td, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400, whiteSpace: "nowrap" }}>{r.blanksLabel}</td>
       <td style={td}><ArtCell r={r} setFlag={setFlag} /></td>
       <td style={td}><AndrewCell r={r} setFlag={setFlag} /></td>
@@ -271,7 +305,7 @@ function Row({ r, onOpen, setFlag }) {
     </tr>);
 }
 
-function JobCardM({ r, onOpen, setFlag }) {
+function JobCardM({ r, onOpen, setFlag, onArchive }) {
   const j = r.job;
   const sc = STAGE_COLORS[j.stage] || "#555";
   return (
@@ -291,5 +325,6 @@ function JobCardM({ r, onOpen, setFlag }) {
       </div>
       {r.artApplies && <div style={{ marginBottom: 10 }}><div style={{ ...lbl, marginBottom: 4 }}>Art</div><ArtCell r={r} setFlag={setFlag} big /></div>}
       <div><div style={{ ...lbl, marginBottom: 4 }}>Needs Andrew on the floor?</div><AndrewCell r={r} setFlag={setFlag} big /></div>
+      {archiveBtn(onArchive, true)}
     </div>);
 }
