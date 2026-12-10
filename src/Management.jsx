@@ -18,6 +18,20 @@ const STAGE_LABELS = {
 // Order the lists by status: what's on the floor first, then what's coming, then finished work.
 const STATUS_ORDER = ["in_production", "pre_production", "ready_for_lupe", "in_progress", "new_sale", "boxing", "ready_to_ship"];
 const stageRank = (s) => { const i = STATUS_ORDER.indexOf(s); return i === -1 ? STATUS_ORDER.length : i; };
+// Same colours as the job cards elsewhere in the Scheduler
+const DEC_COLORS = {
+  "Screen Printing": { bg: "#fffbe6", border: "#e8c547", dot: "#c49a2a" },
+  "Embroidery":      { bg: "#f3eeff", border: "#b39ddb", dot: "#7c4dbd" },
+  "DTF":             { bg: "#e8f4fd", border: "#7eb8f7", dot: "#1a6eb5" },
+  "Vinyl":           { bg: "#fce8f0", border: "#f7a8c4", dot: "#c8215a" },
+  "Mixed":           { bg: "#fff2e8", border: "#ffb37a", dot: "#e07b20" },
+};
+const DecoTag = ({ type, big }) => {
+  if (!type) return <span style={{ fontSize: big ? 12 : 11, color: C.orange }}>Not set</span>;
+  const c = DEC_COLORS[type] || { bg: "#f2f2f2", border: "#ccc", dot: "#666" };
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 5, whiteSpace: "nowrap", fontSize: big ? 12 : 11, fontWeight: 700, padding: "2px 8px", borderRadius: 3, background: c.bg, border: `1px solid ${c.border}`, color: c.dot }}>
+    <span style={{ width: 7, height: 7, borderRadius: "50%", background: c.dot }} />{type}</span>;
+};
 const STAGE_COLORS = {
   new_sale: "#7eb8f7", in_progress: "#e8c547", ready_for_lupe: "#4caf7d", pre_production: "#ff9f43",
   in_production: "#c8392b", boxing: "#a29bfe", ready_to_ship: "#00cec9", shipping: "#2a7a4b",
@@ -201,7 +215,7 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
         <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr style={{ background: "#f5f2eb" }}>
-              {["Runs / Due", "Job", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
+              {["Runs / Due", "Job", "Decoration", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
             </tr></thead>
             <tbody>{shown.map((r, i) => (
               <React.Fragment key={r.job.id}>
@@ -248,7 +262,7 @@ function GroupHead({ stage, count, table }) {
   const c = STAGE_COLORS[stage] || "#555";
   const inner = <span style={{ ...lbl, color: c, fontWeight: 700 }}>{STAGE_LABELS[stage] || stage} · {count}</span>;
   return table
-    ? <tr><td colSpan={7} style={{ padding: "10px 10px 6px", background: "#faf8f4", borderBottom: `2px solid ${c}` }}>{inner}</td></tr>
+    ? <tr><td colSpan={8} style={{ padding: "10px 10px 6px", background: "#faf8f4", borderBottom: `2px solid ${c}` }}>{inner}</td></tr>
     : <div style={{ margin: "12px 0 6px", paddingBottom: 4, borderBottom: `2px solid ${c}` }}>{inner}</div>;
 }
 
@@ -317,8 +331,9 @@ function Row({ r, onOpen, setFlag, onArchive }) {
       <td style={{ ...td, cursor: "pointer", minWidth: 180 }} onClick={onOpen}>
         <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
         <div style={{ fontWeight: 700 }}>{j.company || j.customer}</div>
-        <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""} · {j.decorationType || "?"}</div>
+        <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""}</div>
       </td>
+      <td style={td}><DecoTag type={j.decorationType} /></td>
       <td style={td}><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>
         {archiveBtn(onArchive)}</td>
       <td style={{ ...td, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400, whiteSpace: "nowrap" }}>{r.blanksLabel}</td>
@@ -337,7 +352,8 @@ function JobCardM({ r, onOpen, setFlag, onArchive }) {
         <div>
           <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{j.company || j.customer}</div>
-          <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""} · {j.decorationType || "?"}</div>
+          <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""}</div>
+          <div style={{ marginTop: 4 }}><DecoTag type={j.decorationType} big /></div>
         </div>
         <div style={{ textAlign: "right" }}><DueCell r={r} /></div>
       </div>
