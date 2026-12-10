@@ -215,7 +215,7 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
         <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr style={{ background: "#f5f2eb" }}>
-              {["Runs / Due", "Job", "Decoration", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
+              {["Runs / Due", "Job", "Decoration", "Status", "Waiting on", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
             </tr></thead>
             <tbody>{shown.map((r, i) => (
               <React.Fragment key={r.job.id}>
@@ -262,8 +262,23 @@ function GroupHead({ stage, count, table }) {
   const c = STAGE_COLORS[stage] || "#555";
   const inner = <span style={{ ...lbl, color: c, fontWeight: 700 }}>{STAGE_LABELS[stage] || stage} · {count}</span>;
   return table
-    ? <tr><td colSpan={8} style={{ padding: "10px 10px 6px", background: "#faf8f4", borderBottom: `2px solid ${c}` }}>{inner}</td></tr>
+    ? <tr><td colSpan={9} style={{ padding: "10px 10px 6px", background: "#faf8f4", borderBottom: `2px solid ${c}` }}>{inner}</td></tr>
     : <div style={{ margin: "12px 0 6px", paddingBottom: 4, borderBottom: `2px solid ${c}` }}>{inner}</div>;
+}
+
+// Free-text note on what a job is waiting on. Saved in lisa_checklist.waiting_on
+// (no database change). Saves when you click away or press Enter.
+function WaitingCell({ j, setFlag, big }) {
+  const saved = (j.lisaChecklist || {}).waiting_on || "";
+  const [v, setV] = useState(saved);
+  useEffect(() => setV(saved), [saved]);
+  if (j.stage === "in_production") return <span style={{ color: "#ccc" }}>--</span>;
+  const commit = () => { if (v.trim() !== saved) setFlag(j, { waiting_on: v.trim() }); };
+  return (
+    <textarea value={v} rows={big ? 2 : 2} placeholder="e.g. art approval, blanks, payment..."
+      onChange={(e) => setV(e.target.value)} onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } }}
+      style={{ width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: mono, fontSize: big ? 14 : 11, padding: big ? "8px" : "4px 6px", border: `1px solid ${v ? C.gold : "#ddd"}`, borderRadius: 2, background: v ? "#fffbe6" : "#fff", color: C.text }} />);
 }
 
 function RunCell({ r }) {
@@ -336,6 +351,7 @@ function Row({ r, onOpen, setFlag, onArchive }) {
       <td style={td}><DecoTag type={j.decorationType} /></td>
       <td style={td}><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>
         {archiveBtn(onArchive)}</td>
+      <td style={{ ...td, minWidth: 170 }}><WaitingCell j={j} setFlag={setFlag} /></td>
       <td style={{ ...td, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400, whiteSpace: "nowrap" }}>{r.blanksLabel}</td>
       <td style={td}><ArtCell r={r} setFlag={setFlag} /></td>
       <td style={td}><AndrewCell r={r} setFlag={setFlag} /></td>
@@ -360,6 +376,7 @@ function JobCardM({ r, onOpen, setFlag, onArchive }) {
       <div style={{ margin: "8px 0 10px", display: "grid", gap: 4 }}>
         <div><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>{j.decorationDate && <span style={{ fontSize: 11, color: C.sub }}> · runs {fmtDay(j.decorationDate)}</span>}</div>
         <div style={{ fontSize: 12, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400 }}>Blanks: {r.blanksLabel}</div>
+        {j.stage !== "in_production" && <div style={{ marginTop: 4 }}><div style={{ ...lbl, marginBottom: 4 }}>Waiting on</div><WaitingCell j={j} setFlag={setFlag} big /></div>}
         {r.screens != null && <div style={{ fontSize: 12, color: C.sub }}>{r.screens} screens</div>}
       </div>
       {r.artApplies && <div style={{ marginBottom: 10 }}><div style={{ ...lbl, marginBottom: 4 }}>Art</div><ArtCell r={r} setFlag={setFlag} big /></div>}
