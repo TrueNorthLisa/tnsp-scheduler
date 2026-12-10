@@ -1,0 +1,295 @@
+import React, { useState, useEffect } from "react";
+import Agenda from "./Agenda.jsx";
+
+// -- Management View -----------------------------------------------------------
+// One screen for Andrew + Lisa: what's due, what art needs prepping, whether
+// blanks are on time, which jobs need Andrew on the floor, and screen load.
+// Uses existing job fields. The three new flags (art_ready, art_owner,
+// needs_andrew) live inside the existing lisa_checklist JSON column, so no
+// database change is needed for this view.
+
+const SCREENS_ON_HAND = 50;
+
+const STAGE_LABELS = {
+  new_sale: "New sale", in_progress: "In progress (Lisa)", ready_for_lupe: "Ready for Lupe",
+  pre_production: "Pre-production", in_production: "In production", boxing: "Boxing",
+  ready_to_ship: "Ready to ship", shipping: "Shipped / picked up",
+};
+const STAGE_COLORS = {
+  new_sale: "#7eb8f7", in_progress: "#e8c547", ready_for_lupe: "#4caf7d", pre_production: "#ff9f43",
+  in_production: "#c8392b", boxing: "#a29bfe", ready_to_ship: "#00cec9", shipping: "#2a7a4b",
+};
+
+const C = { bg:"#f5f2eb", border:"#e0dbd4", red:"#c8392b", gold:"#c49a2a", text:"#0d0d0d", muted:"#999", sub:"#666", green:"#2a7a4b", orange:"#e07b20", card:"#fff" };
+const mono = "'DM Mono','Courier New',monospace";
+
+// ---- date helpers (all dates are local "YYYY-MM-DD") ----
+const pad = (n) => String(n).padStart(2, "0");
+export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parse = (s) => (s ? new Date(s + "T00:00:00") : null);
+const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
+const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 86400000);
+const fmt = (s) => (s ? parse(s).toLocaleDateString("en-CA", { month: "short", day: "numeric" }) : "--");
+const fmtDay = (s) => (s ? parse(s).toLocaleDateString("en-CA", { weekday: "short", month: "short", day: "numeric" }) : "--");
+// previous working day (Mon-Fri) before a date
+const prevWorkday = (s) => { let d = addDays(s, -1); while ([0, 6].includes(parse(d).getDay())) d = addDays(d, -1); return d; };
+
+const isScreen = (j) => /screen|mixed/i.test(j.decorationType || "");
+
+// Everything the view needs to know about one job, worked out in one place.
+export function analyse(j, today) {
+  const lc = j.lisaChecklist || {}, pc = j.lupeChecklist || {};
+  const runDate = j.decorationDate || (j.dueDate ? addDays(j.dueDate, -2) : null);
+
+  // Art: screen print / mixed jobs, or anything flagged "artwork provided to Andrew"
+  const artApplies = isScreen(j) || !!lc.artwork_to_andrew;
+  const artDone = !!lc.art_ready || !!pc.screens_burned;
+  const artNeeded = artApplies && !artDone;
+  const artWaitingOnCustomer = artNeeded && !lc.artwork_received;
+  const artNeededBy = artNeeded && runDate ? prevWorkday(runDate) : null;
+  const artOwner = lc.art_owner || "Andrew";
+  const artLate = !!(artNeededBy && artNeededBy < today);
+
+  // Blanks
+  let blanks = "ok", blanksLabel = "Received";
+  if (!pc.product_received) {
+    if (!lc.product_ordered) { blanks = "not_ordered"; blanksLabel = "Not ordered"; }
+    else if (!j.eta) { blanks = "no_eta"; blanksLabel = "Ordered, no ETA"; }
+    else if (runDate && j.eta > runDate) { blanks = "late"; blanksLabel = `ETA ${fmt(j.eta)} (late)`; }
+    else { blanks = "coming"; blanksLabel = `ETA ${fmt(j.eta)}`; }
+  }
+
+  const daysLeft = j.dueDate ? daysBetween(today, j.dueDate) : null;
+  return {
+    job: j, runDate, daysLeft, overdue: daysLeft !== null && daysLeft < 0,
+    artApplies, artNeeded, artWaitingOnCustomer, artNeededBy, artOwner, artLate,
+    blanks, blanksLabel, blanksIssue: ["not_ordered", "no_eta", "late"].includes(blanks),
+    needsAndrew: lc.needs_andrew === true ? "yes" : lc.needs_andrew === false ? "no" : "unset",
+    screens: isScreen(j) ? (j.numScreens || null) : null,
+  };
+}
+
+function useNarrow() {
+  const [n, setN] = useState(typeof window !== "undefined" && window.innerWidth < 760);
+  useEffect(() => { const f = () => setN(window.innerWidth < 760); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  return n;
+}
+
+const pill = (color, solid) => ({ fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", padding: "2px 7px", borderRadius: 2, display: "inline-block", fontWeight: 700, whiteSpace: "nowrap", background: solid ? color : color + "18", color: solid ? "#fff" : color, border: `1px solid ${color}55` });
+const lbl = { fontSize: 10, letterSpacing: "1.5px", textTransform: "uppercase", color: C.muted };
+
+export default function Management({ jobs, onOpenJob, onSaveJob }) {
+  const [tab, setTab] = useState("production");
+  return (
+    <div style={{ background: C.bg, minHeight: "calc(100vh - 60px)", fontFamily: mono }}>
+      <div style={{ display: "flex", gap: 0, borderBottom: `1px solid ${C.border}`, background: "#eee9e0" }}>
+        {[["production", "Production"], ["agenda", "Lisa + Andrew"]].map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} style={{ padding: "10px 18px", background: tab === k ? "#fff" : "transparent", border: "none", borderBottom: tab === k ? `3px solid ${C.red}` : "3px solid transparent", cursor: "pointer", fontFamily: mono, fontSize: 11, letterSpacing: "1.5px", textTransform: "uppercase", color: tab === k ? C.red : C.muted, fontWeight: 700 }}>{l}</button>
+        ))}
+      </div>
+      {tab === "production" ? <Production jobs={jobs} onOpenJob={onOpenJob} onSaveJob={onSaveJob} /> : <Agenda />}
+    </div>
+  );
+}
+
+function Production({ jobs, onOpenJob, onSaveJob }) {
+  const narrow = useNarrow();
+  const [filter, setFilter] = useState("all");
+  const today = ymd(new Date());
+  const weekEnd = addDays(today, 6);
+
+  const open = jobs.filter((j) => j.stage && !["archived", "shipping"].includes(j.stage));
+  const rows = open.map((j) => analyse(j, today)).sort((a, b) => {
+    if (a.job.isRush !== b.job.isRush) return a.job.isRush ? -1 : 1;
+    return (a.job.dueDate || "9999").localeCompare(b.job.dueDate || "9999");
+  });
+
+  // ---- summary numbers ----
+  const art = rows.filter((r) => r.artNeeded);
+  const artEarliest = art.map((r) => r.artNeededBy).filter(Boolean).sort()[0];
+  const artLate = art.filter((r) => r.artLate).length;
+  const dueWeek = rows.filter((r) => r.job.dueDate && r.job.dueDate >= today && r.job.dueDate <= weekEnd);
+  const overdue = rows.filter((r) => r.overdue);
+  const thisWeekRuns = rows.filter((r) => r.runDate && r.runDate >= today && r.runDate <= weekEnd && isScreen(r.job) && !(r.job.lupeChecklist || {}).screens_burned);
+  const screensWeek = thisWeekRuns.reduce((s, r) => s + (r.screens || 0), 0);
+  const screensMissing = thisWeekRuns.filter((r) => !r.screens).length;
+  const andrewDays = {};
+  rows.filter((r) => r.needsAndrew === "yes" && r.job.decorationDate && r.job.decorationDate >= today && r.job.decorationDate <= weekEnd)
+    .forEach((r) => { (andrewDays[r.job.decorationDate] = andrewDays[r.job.decorationDate] || []).push(r); });
+  const blanksIssues = rows.filter((r) => r.blanksIssue && !["new_sale"].includes(r.job.stage));
+  const unsetAndrew = rows.filter((r) => r.needsAndrew === "unset").length;
+  const floorToday = rows.filter((r) => r.job.decorationDate === today);
+
+  const filters = {
+    all: ["All open", rows],
+    art: ["Art to prep", art],
+    andrew: ["Needs Andrew", rows.filter((r) => r.needsAndrew === "yes")],
+    blanks: ["Blank issues", blanksIssues],
+    week: ["Due this week", [...overdue, ...dueWeek]],
+  };
+  const shown = filters[filter][1];
+
+  const setFlag = (job, patch) => onSaveJob({ ...job, lisaChecklist: { ...(job.lisaChecklist || {}), ...patch } });
+
+  return (
+    <div style={{ padding: narrow ? 10 : 18 }}>
+      {/* Summary strip */}
+      <div style={{ display: "grid", gridTemplateColumns: narrow ? "1fr 1fr" : "repeat(5, 1fr)", gap: narrow ? 8 : 10, marginBottom: narrow ? 12 : 16 }}>
+        <Tile narrow={narrow} label="Art to prep" value={art.length} tone={artLate ? C.red : art.length ? C.orange : C.green}
+          note={artLate ? `${artLate} already late` : art.length ? `Earliest needed ${fmt(artEarliest)}` : "Nothing waiting"} onClick={() => setFilter("art")} />
+        <Tile narrow={narrow} label="Due next 7 days" value={dueWeek.length} tone={overdue.length ? C.red : C.text}
+          note={overdue.length ? `${overdue.length} overdue` : "None overdue"} onClick={() => setFilter("week")} />
+        <Tile narrow={narrow} label="Screens this week" value={`${screensWeek}/${SCREENS_ON_HAND}`} tone={screensWeek > SCREENS_ON_HAND ? C.red : screensWeek > SCREENS_ON_HAND * 0.8 ? C.orange : C.green}
+          note={screensMissing ? `${screensMissing} job${screensMissing > 1 ? "s" : ""} missing screen count` : "Scheduled runs, not yet burned"} />
+        <Tile narrow={narrow} label="Andrew on the floor" value={Object.keys(andrewDays).length ? Object.keys(andrewDays).sort().map((d) => parse(d).toLocaleDateString("en-CA", { weekday: "short" })).join(", ") : "--"}
+          tone={C.text} small note={unsetAndrew ? `${unsetAndrew} job${unsetAndrew > 1 ? "s" : ""} not marked yet` : "All jobs marked"} onClick={() => setFilter("andrew")} />
+        <Tile wide={narrow} narrow={narrow} label="Blank issues" value={blanksIssues.length} tone={blanksIssues.length ? C.red : C.green}
+          note={blanksIssues.length ? "Late, no ETA or not ordered" : "All on track"} onClick={() => setFilter("blanks")} />
+      </div>
+
+      {/* On the floor today */}
+      <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, padding: "10px 14px", marginBottom: 16 }}>
+        <div style={{ ...lbl, marginBottom: 6 }}>On the floor today · {fmtDay(today)}</div>
+        {floorToday.length === 0 ? <div style={{ fontSize: 12, color: C.muted }}>Nothing scheduled on the production calendar for today.</div> :
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            {floorToday.map((r) => (
+              <span key={r.job.id} onClick={() => onOpenJob(r.job)} style={{ cursor: "pointer", fontSize: 12, padding: "4px 10px", border: `1px solid ${C.border}`, borderRadius: 3, background: C.bg }}>
+                <b>{r.job.company || r.job.customer}</b> · {r.job.decorationType || "?"}{r.needsAndrew === "yes" ? <span style={{ color: C.red }}> · needs Andrew</span> : ""}
+              </span>))}
+          </div>}
+      </div>
+
+      {/* Filters */}
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+        {Object.entries(filters).map(([k, [l, list]]) => (
+          <button key={k} onClick={() => setFilter(k)} style={{ padding: narrow ? "9px 12px" : "6px 12px", fontFamily: mono, fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", fontWeight: 700, borderRadius: 3, cursor: "pointer", border: `2px solid ${filter === k ? C.text : "#ccc"}`, background: filter === k ? C.text : "transparent", color: filter === k ? "#fff" : C.sub }}>
+            {l} ({list.length})
+          </button>))}
+      </div>
+
+      {shown.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.muted, fontSize: 12 }}>No jobs here.</div>}
+
+      {narrow ? (
+        shown.map((r) => <JobCardM key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} />)
+      ) : shown.length > 0 && (
+        <div style={{ background: "#fff", border: `1px solid ${C.border}`, borderRadius: 4, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <thead><tr style={{ background: "#f5f2eb" }}>
+              {["Due", "Job", "Status", "Blanks", "Art", "Needs Andrew?", "Screens"].map((h) => <th key={h} style={{ ...lbl, textAlign: "left", padding: "8px 10px", borderBottom: `1px solid ${C.border}`, whiteSpace: "nowrap" }}>{h}</th>)}
+            </tr></thead>
+            <tbody>{shown.map((r) => <Row key={r.job.id} r={r} onOpen={() => onOpenJob(r.job)} setFlag={setFlag} />)}</tbody>
+          </table>
+        </div>
+      )}
+      <div style={{ fontSize: 10, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
+        Art is needed by the working day before the job's production-calendar date (or 2 days before due if it isn't on the calendar).
+        A job leaves "Art to prep" when it's marked art-ready or Lupe ticks "Screens burned". Screen counts come from each job's "# Screens".
+      </div>
+    </div>
+  );
+}
+
+function Tile({ label, value, note, tone, onClick, small, narrow, wide }) {
+  return (
+    <div onClick={onClick} style={{ background: "#fff", border: `1px solid ${C.border}`, borderTop: `3px solid ${tone}`, borderRadius: 4, padding: narrow ? "8px 10px" : "10px 12px", cursor: onClick ? "pointer" : "default", gridColumn: wide ? "1 / -1" : undefined }}>
+      <div style={{ ...lbl, fontSize: narrow ? 9 : 10, letterSpacing: narrow ? "1px" : "1.5px" }}>{label}</div>
+      <div style={{ fontFamily: "'Bebas Neue',sans-serif", fontSize: small ? (narrow ? 20 : 22) : (narrow ? 26 : 32), letterSpacing: 1, color: tone, lineHeight: 1.1, marginTop: 4 }}>{value}</div>
+      <div style={{ fontSize: 10, color: C.sub, marginTop: 2 }}>{note}</div>
+    </div>
+  );
+}
+
+function DueCell({ r }) {
+  const j = r.job;
+  if (!j.dueDate) return <span style={{ color: C.muted }}>No date</span>;
+  const tone = r.overdue ? C.red : r.daysLeft <= 2 ? C.orange : C.text;
+  return (
+    <div style={{ whiteSpace: "nowrap" }}>
+      <div style={{ fontWeight: 700, color: tone }}>{fmt(j.dueDate)}</div>
+      <div style={{ fontSize: 10, color: tone }}>{r.overdue ? `${-r.daysLeft}d overdue` : r.daysLeft === 0 ? "today" : `${r.daysLeft}d left`}</div>
+    </div>
+  );
+}
+
+function ArtCell({ r, setFlag, big }) {
+  const tap = big ? { padding: "9px 14px", fontSize: 12, border: `1px solid ${C.green}`, borderRadius: 3, textDecoration: "none" } : {};
+  const j = r.job;
+  if (!r.artApplies) return <span style={{ color: "#ccc" }}>--</span>;
+  if (!r.artNeeded) return (
+    <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+      <span style={pill(C.green)}>Ready</span>
+      {(j.lisaChecklist || {}).art_ready && <button onClick={() => setFlag(j, { art_ready: false })} style={{ ...linkBtn, ...(big ? { padding: "8px 6px", fontSize: 12 } : {}) }}>undo</button>}
+    </span>);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        {r.artWaitingOnCustomer ? <span style={pill(C.muted)}>Waiting on customer</span> : <span style={pill(C.orange)}>Needs prep</span>}
+        {r.artNeededBy && <span style={{ fontSize: 10, color: r.artLate ? C.red : C.sub, fontWeight: r.artLate ? 700 : 400 }}>{r.artLate ? "late, was needed" : "by"} {fmt(r.artNeededBy)}</span>}
+      </span>
+      <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        <select value={r.artOwner} onChange={(e) => setFlag(j, { art_owner: e.target.value })} style={{ fontFamily: mono, fontSize: big ? 14 : 10, padding: big ? "8px 6px" : "2px 4px", border: "1px solid #ddd", borderRadius: 2, background: "#fff" }}>
+          <option>Andrew</option><option>Lisa</option>
+        </select>
+        <button onClick={() => setFlag(j, { art_ready: true })} style={{ ...linkBtn, color: C.green, fontWeight: 700, ...tap }}>{big ? "Mark art ready" : "Mark ready"}</button>
+      </span>
+    </div>
+  );
+}
+
+function AndrewCell({ r, setFlag, big }) {
+  const j = r.job;
+  const opt = (v, l, color) => (
+    <button onClick={() => setFlag(j, { needs_andrew: v })} style={{ padding: big ? "10px 14px" : "3px 8px", flex: big ? 1 : undefined, fontFamily: mono, fontSize: big ? 12 : 10, fontWeight: 700, cursor: "pointer", borderRadius: 2, border: `1px solid ${color}`, background: (r.needsAndrew === (v ? "yes" : "no")) ? color : "transparent", color: (r.needsAndrew === (v ? "yes" : "no")) ? "#fff" : color }}>{l}</button>);
+  return (
+    <span style={{ display: big ? "flex" : "inline-flex", gap: big ? 8 : 4, alignItems: "center" }}>
+      {opt(true, big ? "Yes, needs Andrew" : "Yes", C.red)}{opt(false, big ? "Fionn can run it" : "Fionn OK", C.green)}
+      {r.needsAndrew === "unset" && <span style={{ fontSize: 10, color: C.orange }}>?</span>}
+    </span>);
+}
+
+const blanksColor = (r) => ({ ok: C.green, coming: C.sub, late: C.red, no_eta: C.orange, not_ordered: C.red }[r.blanks]);
+const linkBtn = { background: "none", border: "none", padding: 0, fontFamily: mono, fontSize: 10, color: C.sub, cursor: "pointer", textDecoration: "underline" };
+
+function Row({ r, onOpen, setFlag }) {
+  const j = r.job;
+  const td = { padding: "9px 10px", borderBottom: "1px solid #f0ede8", verticalAlign: "top" };
+  const sc = STAGE_COLORS[j.stage] || "#555";
+  return (
+    <tr style={{ background: j.isRush ? "#fef6f5" : "#fff" }}>
+      <td style={td}><DueCell r={r} /></td>
+      <td style={{ ...td, cursor: "pointer", minWidth: 180 }} onClick={onOpen}>
+        <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
+        <div style={{ fontWeight: 700 }}>{j.company || j.customer}</div>
+        <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""} · {j.decorationType || "?"}</div>
+      </td>
+      <td style={td}><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>
+        {j.decorationDate && <div style={{ fontSize: 10, color: C.sub, marginTop: 4 }}>Runs {fmtDay(j.decorationDate)}</div>}</td>
+      <td style={{ ...td, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400, whiteSpace: "nowrap" }}>{r.blanksLabel}</td>
+      <td style={td}><ArtCell r={r} setFlag={setFlag} /></td>
+      <td style={td}><AndrewCell r={r} setFlag={setFlag} /></td>
+      <td style={{ ...td, textAlign: "center" }}>{r.screens ?? (isScreen(j) ? <span style={{ color: C.orange }}>?</span> : <span style={{ color: "#ccc" }}>--</span>)}</td>
+    </tr>);
+}
+
+function JobCardM({ r, onOpen, setFlag }) {
+  const j = r.job;
+  const sc = STAGE_COLORS[j.stage] || "#555";
+  return (
+    <div style={{ background: "#fff", border: `1px solid ${j.isRush ? C.red : C.border}`, borderLeft: `4px solid ${j.isRush ? C.red : sc}`, borderRadius: 4, padding: 12, marginBottom: 8 }}>
+      <div onClick={onOpen} style={{ display: "flex", justifyContent: "space-between", gap: 8, cursor: "pointer" }}>
+        <div>
+          <div style={{ fontSize: 10, color: C.gold, fontWeight: 700 }}>#{j.jobNum} {j.isRush && <span style={pill(C.red, true)}>Rush</span>}</div>
+          <div style={{ fontWeight: 700, fontSize: 14 }}>{j.company || j.customer}</div>
+          <div style={{ fontSize: 11, color: C.sub }}>{j.product}{j.qty ? ` · ${j.qty} u` : ""} · {j.decorationType || "?"}</div>
+        </div>
+        <div style={{ textAlign: "right" }}><DueCell r={r} /></div>
+      </div>
+      <div style={{ margin: "8px 0 10px", display: "grid", gap: 4 }}>
+        <div><span style={pill(sc)}>{STAGE_LABELS[j.stage] || j.stage}</span>{j.decorationDate && <span style={{ fontSize: 11, color: C.sub }}> · runs {fmtDay(j.decorationDate)}</span>}</div>
+        <div style={{ fontSize: 12, color: blanksColor(r), fontWeight: r.blanksIssue ? 700 : 400 }}>Blanks: {r.blanksLabel}</div>
+        {r.screens != null && <div style={{ fontSize: 12, color: C.sub }}>{r.screens} screens</div>}
+      </div>
+      {r.artApplies && <div style={{ marginBottom: 10 }}><div style={{ ...lbl, marginBottom: 4 }}>Art</div><ArtCell r={r} setFlag={setFlag} big /></div>}
+      <div><div style={{ ...lbl, marginBottom: 4 }}>Needs Andrew on the floor?</div><AndrewCell r={r} setFlag={setFlag} big /></div>
+    </div>);
+}
