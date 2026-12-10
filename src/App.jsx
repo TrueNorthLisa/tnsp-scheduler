@@ -1007,7 +1007,7 @@ function JobDetail({job,onSave,onDelete,onArchive,onClose,printRuns=[],onPrintRu
           <label style={S.lbl}>Needs Andrew on the floor?</label>
           <div style={{display:"flex",gap:6,marginBottom:12}}>
             {opt(lc.needs_andrew===true,"Yes, needs Andrew",C.red,()=>setMgmt({needs_andrew:true}))}
-            {opt(lc.needs_andrew===false,"No, Fionn can run it",C.green,()=>setMgmt({needs_andrew:false}))}
+            {opt(lc.needs_andrew===false,"No, Fionn/Harrison can run it",C.green,()=>setMgmt({needs_andrew:false}))}
           </div>
           <div style={S.g2}>
             <div><label style={S.lbl}>Art prep by</label><select style={S.sel} value={lc.art_owner||"Andrew"} onChange={e=>setMgmt({art_owner:e.target.value})}><option>Andrew</option><option>Lisa</option></select></div>

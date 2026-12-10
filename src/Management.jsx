@@ -328,7 +328,7 @@ function AndrewCell({ r, setFlag, big }) {
     <button onClick={() => setFlag(j, { needs_andrew: v })} style={{ padding: big ? "10px 14px" : "3px 8px", flex: big ? 1 : undefined, fontFamily: mono, fontSize: big ? 12 : 10, fontWeight: 700, cursor: "pointer", borderRadius: 2, border: `1px solid ${color}`, background: (r.needsAndrew === (v ? "yes" : "no")) ? color : "transparent", color: (r.needsAndrew === (v ? "yes" : "no")) ? "#fff" : color }}>{l}</button>);
   return (
     <span style={{ display: big ? "flex" : "inline-flex", gap: big ? 8 : 4, alignItems: "center" }}>
-      {opt(true, big ? "Yes, needs Andrew" : "Yes", C.red)}{opt(false, big ? "Fionn can run it" : "Fionn OK", C.green)}
+      {opt(true, big ? "Yes, needs Andrew" : "Yes", C.red)}{opt(false, big ? "Fionn/Harrison can run it" : "Fionn/Harrison OK", C.green)}
       {r.needsAndrew === "unset" && <span style={{ fontSize: 10, color: C.orange }}>?</span>}
     </span>);
 }
