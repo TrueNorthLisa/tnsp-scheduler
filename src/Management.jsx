@@ -113,6 +113,70 @@ export default function Management({ jobs, onOpenJob, onSaveJob }) {
   );
 }
 
+// ---- Printable "Needs Andrew" sheet ---------------------------------------------
+// Opens a clean, landscape page (same approach as the Job Summary) grouped by run
+// day, so Lisa can print it or save it as a PDF for Andrew.
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+export function printAndrewSheet(list, unmarked, windowLabel) {
+  const byDay = {};
+  list.forEach((r) => { const k = r.runDate || "zzzz"; (byDay[k] = byDay[k] || []).push(r); });
+  const days = Object.keys(byDay).sort();
+  const th = (h, align) => `<th style="padding:6px 8px;text-align:${align || "left"};font-size:9px;letter-spacing:1.5px;text-transform:uppercase;color:#777;border-bottom:1px solid #ccc">${h}</th>`;
+  const head = `<tr style="background:#f5f2eb">${th("Done", "center")}${th("Job #")}${th("Customer / product")}${th("Decoration")}${th("Status")}${th("Blanks")}${th("Art")}${th("Screens", "center")}${th("Due")}${th("Waiting on / notes")}</tr>`;
+  const row = (r) => {
+    const j = r.job, lc = j.lisaChecklist || {};
+    const art = !r.artApplies ? "--" : !r.artNeeded ? "Ready" : `${r.artWaitingOnCustomer ? "Waiting on customer" : "Needs prep"}${r.artNeededBy ? ` by ${fmt(r.artNeededBy)}` : ""} (${esc(r.artOwner)})`;
+    const artColor = !r.artApplies ? "#bbb" : !r.artNeeded ? "#2a7a4b" : r.artLate ? "#c8392b" : "#e07b20";
+    const screens = r.screens ?? (isScreen(j) ? "?" : "--");
+    const td = "padding:7px 8px;border-bottom:1px solid #e6e2db;vertical-align:top";
+    return `<tr style="page-break-inside:avoid;${j.isRush ? "background:#fef6f5" : ""}">
+      <td style="${td};text-align:center"><span style="display:inline-block;width:14px;height:14px;border:1.5px solid #333;border-radius:2px"></span></td>
+      <td style="${td};font-weight:700;color:#c49a2a;white-space:nowrap">#${esc(j.jobNum)}${j.isRush ? ` <span style="background:#c8392b;color:#fff;font-size:9px;padding:1px 5px;border-radius:2px">RUSH</span>` : ""}</td>
+      <td style="${td}"><div style="font-weight:700">${esc(j.customer || j.company)}</div><div style="font-size:10px;color:#555">${esc(j.product)}${j.qty ? ` · ${esc(j.qty)} u` : ""}</div></td>
+      <td style="${td};white-space:nowrap">${esc(j.decorationType || "Not set")}</td>
+      <td style="${td};white-space:nowrap">${esc(STAGE_LABELS[j.stage] || j.stage)}</td>
+      <td style="${td};white-space:nowrap;color:${r.blanksIssue ? "#c8392b" : "#333"};font-weight:${r.blanksIssue ? 700 : 400}">${esc(r.blanksLabel)}</td>
+      <td style="${td};color:${artColor}">${art}</td>
+      <td style="${td};text-align:center;font-weight:700">${esc(screens)}</td>
+      <td style="${td};white-space:nowrap;color:${r.overdue ? "#c8392b" : "#333"}">${fmt(j.dueDate)}</td>
+      <td style="${td};word-wrap:break-word">${esc(lc.waiting_on || "")}<div style="border-bottom:1px solid #ccc;height:16px"></div></td>
+    </tr>`;
+  };
+  const sections = days.map((d) => {
+    const rs = byDay[d], scr = rs.reduce((s, r) => s + (r.screens || 0), 0);
+    return `<div style="margin-bottom:18px">
+      <div style="display:flex;align-items:baseline;gap:12px;border-bottom:2px solid #c8392b;padding-bottom:4px;margin-bottom:4px">
+        <div style="font-family:'Bebas Neue',sans-serif;font-size:22px;letter-spacing:1.5px">${d === "zzzz" ? "Not scheduled" : esc(fmtDay(d))}</div>
+        <div style="font-size:10px;color:#777;letter-spacing:1px;text-transform:uppercase">${rs.length} job${rs.length > 1 ? "s" : ""}${scr ? ` · ${scr} screens` : ""}${rs.some((r) => d !== "zzzz" && !r.job.decorationDate) ? " · some not on calendar (2 days before due)" : ""}</div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:5%"/><col style="width:9%"/><col style="width:18%"/><col style="width:10%"/><col style="width:10%"/><col style="width:10%"/><col style="width:14%"/><col style="width:6%"/><col style="width:6%"/><col style="width:12%"/></colgroup>${head}${rs.map(row).join("")}</table>
+    </div>`;
+  }).join("");
+  const unmarkedHtml = unmarked.length ? `<div style="margin-top:16px;padding:10px 12px;border:1px dashed #e07b20;page-break-inside:avoid">
+      <div style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:#e07b20;font-weight:700;margin-bottom:6px">Not marked yet - do these need you? (circle Yes / No)</div>
+      ${unmarked.map((r) => `<div style="font-size:11px;padding:3px 0">${esc(fmtDay(r.runDate))} · <b>#${esc(r.job.jobNum)} ${esc(r.job.customer || r.job.company)}</b> · ${esc(r.job.product)} &nbsp;&nbsp; Yes / No</div>`).join("")}
+    </div>` : "";
+  const totalScreens = list.reduce((s, r) => s + (r.screens || 0), 0);
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>True North - Jobs that need Andrew</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:'DM Mono',monospace;color:#0d0d0d;font-size:11px;padding:24px 28px}
+@media print{body{padding:0}@page{margin:10mm 10mm;size:landscape}.no-print{display:none}thead{display:table-header-group}}</style></head><body>
+<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #0d0d0d;padding-bottom:10px;margin-bottom:16px">
+  <div><div style="font-family:'Bebas Neue',sans-serif;font-size:28px;letter-spacing:4px;line-height:1">TRUE <span style="color:#c8392b">NORTH</span></div>
+  <div style="font-size:10px;letter-spacing:3px;text-transform:uppercase;color:#777;margin-top:3px">Jobs that need Andrew on the floor</div></div>
+  <div style="text-align:right"><div style="font-size:10px;color:#888">Printed ${esc(new Date().toLocaleString("en-CA", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))} · ${esc(windowLabel)}</div>
+  <div style="font-size:14px;font-weight:700;margin-top:3px">${list.length} job${list.length !== 1 ? "s" : ""} · ${days.filter((d) => d !== "zzzz").length} day${days.filter((d) => d !== "zzzz").length !== 1 ? "s" : ""}${totalScreens ? ` · ${totalScreens} screens` : ""}</div></div>
+</div>
+${sections || `<div style="color:#999;font-size:13px;padding:40px 0;text-align:center">No jobs are marked as needing Andrew.</div>`}
+${unmarkedHtml}
+<div class="no-print" style="margin-top:22px;text-align:center"><button onclick="window.print()" style="background:#c8392b;color:#fff;border:none;padding:10px 28px;font-family:'DM Mono',monospace;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;cursor:pointer;border-radius:3px">Print / Save as PDF</button>
+<span style="margin-left:14px;font-size:11px;color:#999">Landscape is set automatically</span></div>
+</body></html>`;
+  const w = window.open("", "_blank");
+  if (w) { w.document.write(html); w.document.close(); w.focus(); }
+  else alert("Your browser blocked the print window - allow pop-ups for this site and try again.");
+}
+
 function Production({ jobs, onOpenJob, onSaveJob }) {
   const narrow = useNarrow();
   const [filter, setFilter] = useState("all");
@@ -201,6 +265,11 @@ function Production({ jobs, onOpenJob, onSaveJob }) {
           <button key={k} onClick={() => setFilter(k)} style={{ marginLeft: k === "past" ? (narrow ? 0 : 12) : 0, padding: narrow ? "9px 12px" : "6px 12px", fontFamily: mono, fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", fontWeight: 700, borderRadius: 3, cursor: "pointer", border: `2px solid ${filter === k ? C.text : "#ccc"}`, background: filter === k ? C.text : "transparent", color: filter === k ? "#fff" : C.sub }}>
             {k === "all" ? "Next 10 days" : l} ({list.length})
           </button>))}
+        {filter === "andrew" && (
+          <button onClick={() => printAndrewSheet(filters.andrew[1], rows.filter((r) => r.needsAndrew === "unset"), `next ${WINDOW_DAYS} working days`)}
+            style={{ marginLeft: "auto", padding: narrow ? "9px 14px" : "6px 14px", fontFamily: mono, fontSize: 10, letterSpacing: "1px", textTransform: "uppercase", fontWeight: 700, borderRadius: 3, cursor: "pointer", border: `2px solid ${C.red}`, background: C.red, color: "#fff" }}>
+            Print for Andrew
+          </button>)}
       </div>
 
       {shown.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.muted, fontSize: 12 }}>No jobs here.</div>}
